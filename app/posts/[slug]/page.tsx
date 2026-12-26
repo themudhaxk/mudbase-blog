@@ -13,8 +13,6 @@ import { SiteHeader } from "@/components/site-header";
 import { SiteFooter } from "@/components/site-footer";
 import { getPostBySlug, getPublishedPosts } from "@/lib/mudbase";
 
-export const revalidate = 86400;
-
 interface PostPageProps {
   params: Promise<{ slug: string }>;
 }

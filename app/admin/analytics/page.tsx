@@ -1,33 +1,44 @@
+"use client";
+
 import Link from "next/link";
+import { useEffect, useState } from "react";
 import { AdminShell } from "@/components/admin/admin-shell";
 import { SiteTrendChart } from "@/components/admin/site-trend-chart";
 import { PostAnalyticsTable } from "@/components/admin/post-analytics-table";
 import type { PostAnalyticsRow } from "@/components/admin/post-analytics-table";
-import { AdminApiError, listAllPosts } from "@/lib/mudbase-admin";
-import { getSiteAnalytics, getAllPostsAnalytics } from "@/lib/analytics";
+import { fetchAdminPosts } from "@/lib/admin-client";
+import type { PerPostSummary, SiteAnalytics } from "@/lib/analytics";
 import type { Post } from "@/lib/mudbase";
-
-export const dynamic = "force-dynamic";
 
 type FetchResult =
   | {
       ok: true;
       posts: Post[];
-      site: Awaited<ReturnType<typeof getSiteAnalytics>>;
-      perPost: Awaited<ReturnType<typeof getAllPostsAnalytics>>;
+      site: SiteAnalytics;
+      perPost: Map<string, PerPostSummary>;
     }
   | { ok: false; unconfigured: boolean; message: string };
 
+/** GET one admin analytics function. Errors carry the function's own message, as before. */
+async function loadJson<T>(url: string): Promise<T> {
+  const res = await fetch(url, { cache: "no-store" });
+  const body = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) throw new Error(body.error ?? `Request failed (${res.status})`);
+  return body;
+}
+
 async function loadData(): Promise<FetchResult> {
   try {
-    const [posts, site, perPost] = await Promise.all([
-      listAllPosts(),
-      getSiteAnalytics(),
-      getAllPostsAnalytics(),
+    const [site, perPostBody] = await Promise.all([
+      loadJson<SiteAnalytics>("/api/admin/analytics"),
+      loadJson<{ perPost: PerPostSummary[] }>("/api/admin/analytics/posts"),
     ]);
+    const { posts, error } = await fetchAdminPosts();
+    if (error) throw new Error(error);
+    const perPost = new Map(perPostBody.perPost.map((row) => [row.postId, row]));
     return { ok: true, posts, site, perPost };
   } catch (err) {
-    const msg = err instanceof AdminApiError ? err.message : String(err);
+    const msg = err instanceof Error ? err.message : String(err);
     const unconfigured =
       msg.includes("MUDBASE_PAGEVIEWS_COLLECTION_ID") ||
       msg.includes("MUDBASE_API_KEY") ||
@@ -50,8 +61,26 @@ function formatDate(d: string): string {
   });
 }
 
-export default async function AnalyticsPage(): Promise<React.JSX.Element> {
-  const data = await loadData();
+export default function AnalyticsPage(): React.JSX.Element {
+  const [data, setData] = useState<FetchResult | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    void loadData().then((result) => {
+      if (live) setData(result);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  if (!data) {
+    return (
+      <AdminShell>
+        <p className="text-sm text-ink-500 dark:text-ink-400">Loading analytics…</p>
+      </AdminShell>
+    );
+  }
 
   if (!data.ok) {
     return (

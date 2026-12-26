@@ -4,8 +4,6 @@ import { SiteFooter } from "@/components/site-footer";
 import { PostSearch } from "@/components/post-search";
 import { getPublishedPosts, toListPost } from "@/lib/mudbase";
 
-export const revalidate = 86400;
-
 export const metadata: Metadata = {
   alternates: {
     canonical: "/",

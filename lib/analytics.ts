@@ -9,39 +9,44 @@
  *
  * Required env var: MUDBASE_PAGEVIEWS_COLLECTION_ID
  * (Create a new collection in the same Mudbase project and set this to its ID.)
+ *
+ * Every function takes the Pages Functions env first, so the API key is read per request and
+ * never from module scope.
  */
 
-const API_BASE = process.env.MUDBASE_API_BASE ?? "https://api.mudbase.dev";
+import type { BlogEnv } from "./pages-env";
 
-function projectId(): string {
-  const id = process.env.MUDBASE_PROJECT_ID;
+const DEFAULT_API_BASE = "https://api.mudbase.dev";
+
+function projectId(env: BlogEnv): string {
+  const id = env.MUDBASE_PROJECT_ID;
   if (!id) throw new Error("MUDBASE_PROJECT_ID is not configured");
   return id;
 }
 
-function pvCollectionId(): string {
-  const id = process.env.MUDBASE_PAGEVIEWS_COLLECTION_ID;
+function pvCollectionId(env: BlogEnv): string {
+  const id = env.MUDBASE_PAGEVIEWS_COLLECTION_ID;
   if (!id) throw new Error("MUDBASE_PAGEVIEWS_COLLECTION_ID is not configured");
   return id;
 }
 
-function apiKey(): string {
-  const key = process.env.MUDBASE_API_KEY;
+function apiKey(env: BlogEnv): string {
+  const key = env.MUDBASE_API_KEY;
   if (!key) throw new Error("MUDBASE_API_KEY is not configured");
   return key;
 }
 
-function dataUrl(docId?: string): string {
-  const base = `${API_BASE}/api/data/projects/${projectId()}/collections/${pvCollectionId()}/data`;
+function dataUrl(env: BlogEnv, docId?: string): string {
+  const base = `${env.MUDBASE_API_BASE ?? DEFAULT_API_BASE}/api/data/projects/${projectId(env)}/collections/${pvCollectionId(env)}/data`;
   return docId ? `${base}/${encodeURIComponent(docId)}` : base;
 }
 
-async function apiFetch<T>(url: string, init: RequestInit): Promise<T> {
+async function apiFetch<T>(env: BlogEnv, url: string, init: RequestInit): Promise<T> {
   const res = await fetch(url, {
     ...init,
     headers: {
       "Content-Type": "application/json",
-      "X-API-Key": apiKey(),
+      "X-API-Key": apiKey(env),
       ...(init.headers ?? {}),
     },
     cache: "no-store",
@@ -89,21 +94,21 @@ function todayUtc(): string {
  * Not atomic. For a blog analytics counter, approximate counts under concurrent load are
  * acceptable; the cost of a true read-modify-write race is one missed view on a spike day.
  */
-export async function recordPageview(postId: string): Promise<void> {
+export async function recordPageview(env: BlogEnv, postId: string): Promise<void> {
   const date = todayUtc();
   const filter = encodeURIComponent(JSON.stringify({ postId, date }));
-  const listUrl = `${dataUrl()}?filter=${filter}&limit=1`;
+  const listUrl = `${dataUrl(env)}?filter=${filter}&limit=1`;
 
-  const existing = extractList(await apiFetch<ListResponse>(listUrl, { method: "GET" }));
+  const existing = extractList(await apiFetch<ListResponse>(env, listUrl, { method: "GET" }));
 
   if (existing.length > 0) {
     const bucket = existing[0];
-    await apiFetch<unknown>(dataUrl(bucket._id), {
+    await apiFetch<unknown>(env, dataUrl(env, bucket._id), {
       method: "PATCH",
       body: JSON.stringify({ count: bucket.count + 1 }),
     });
   } else {
-    await apiFetch<unknown>(dataUrl(), {
+    await apiFetch<unknown>(env, dataUrl(env), {
       method: "POST",
       body: JSON.stringify({ postId, date, count: 1 }),
     });
@@ -119,10 +124,10 @@ export interface PostAnalytics {
 /**
  * Return all-time total views and a per-day trend for the past `days` days (default 30).
  */
-export async function getPostAnalytics(postId: string, days = 30): Promise<PostAnalytics> {
+export async function getPostAnalytics(env: BlogEnv, postId: string, days = 30): Promise<PostAnalytics> {
   const filter = encodeURIComponent(JSON.stringify({ postId }));
-  const listUrl = `${dataUrl()}?filter=${filter}&limit=1000`;
-  const buckets = extractList(await apiFetch<ListResponse>(listUrl, { method: "GET" }));
+  const listUrl = `${dataUrl(env)}?filter=${filter}&limit=1000`;
+  const buckets = extractList(await apiFetch<ListResponse>(env, listUrl, { method: "GET" }));
 
   const totalViews = buckets.reduce((sum, b) => sum + (b.count ?? 0), 0);
 
@@ -162,7 +167,7 @@ export interface PerPostSummary {
  * If this collection grows very large, add server-side date filtering once Mudbase supports
  * range queries natively.
  */
-export async function getSiteAnalytics(from?: string, to?: string): Promise<SiteAnalytics> {
+export async function getSiteAnalytics(env: BlogEnv, from?: string, to?: string): Promise<SiteAnalytics> {
   const now = new Date();
   const toDate = to ?? now.toISOString().slice(0, 10);
 
@@ -173,8 +178,8 @@ export async function getSiteAnalytics(from?: string, to?: string): Promise<Site
     fromDate = d.toISOString().slice(0, 10);
   }
 
-  const listUrl = `${dataUrl()}?limit=5000&sort=date`;
-  const buckets = extractList(await apiFetch<ListResponse>(listUrl, { method: "GET" }));
+  const listUrl = `${dataUrl(env)}?limit=5000&sort=date`;
+  const buckets = extractList(await apiFetch<ListResponse>(env, listUrl, { method: "GET" }));
 
   const inRange = buckets.filter((b) => b.date >= fromDate! && b.date <= toDate);
 
@@ -195,14 +200,13 @@ export async function getSiteAnalytics(from?: string, to?: string): Promise<Site
 /**
  * Fetch all pageview buckets once and compute per-post totals + 30-day trends.
  *
- * Returns a map keyed by postId so the analytics page can join against the post list
- * without making N individual requests.
- *
- * All-time totals include every bucket; 30-day trend is sparse (zero-view dates omitted).
+ * Returns one summary per post so the analytics page can join against the post list without
+ * making N individual requests. All-time totals include every bucket; the 30-day trend is
+ * sparse (zero-view dates omitted).
  */
-export async function getAllPostsAnalytics(): Promise<Map<string, PerPostSummary>> {
-  const listUrl = `${dataUrl()}?limit=5000`;
-  const buckets = extractList(await apiFetch<ListResponse>(listUrl, { method: "GET" }));
+export async function getAllPostsAnalytics(env: BlogEnv): Promise<PerPostSummary[]> {
+  const listUrl = `${dataUrl(env)}?limit=5000`;
+  const buckets = extractList(await apiFetch<ListResponse>(env, listUrl, { method: "GET" }));
 
   const now = new Date();
   const cutoff = new Date(now);
@@ -217,14 +221,14 @@ export async function getAllPostsAnalytics(): Promise<Map<string, PerPostSummary
     byPost.set(b.postId, list);
   }
 
-  const result = new Map<string, PerPostSummary>();
+  const result: PerPostSummary[] = [];
   for (const [postId, postBuckets] of byPost) {
     const totalViews = postBuckets.reduce((sum, b) => sum + (b.count ?? 0), 0);
     const trend30d = postBuckets
       .filter((b) => b.date >= cutoffStr)
       .sort((a, b) => a.date.localeCompare(b.date))
       .map((b) => ({ date: b.date, count: b.count }));
-    result.set(postId, { postId, totalViews, trend30d });
+    result.push({ postId, totalViews, trend30d });
   }
 
   return result;

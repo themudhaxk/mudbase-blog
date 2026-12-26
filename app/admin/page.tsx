@@ -1,20 +1,34 @@
+"use client";
+
 import Link from "next/link";
+import { useEffect, useState } from "react";
 import { AdminShell } from "@/components/admin/admin-shell";
 import { AdminPostsList } from "@/components/admin/posts-list";
-import { AdminApiError, listAllPosts } from "@/lib/mudbase-admin";
+import { fetchAdminPosts } from "@/lib/admin-client";
 import type { Post } from "@/lib/mudbase";
 
-export const dynamic = "force-dynamic";
+export default function AdminIndexPage(): React.JSX.Element {
+  const [loaded, setLoaded] = useState<{ posts: Post[]; error: string | null } | null>(null);
 
-export default async function AdminIndexPage(): Promise<React.JSX.Element> {
-  let posts: Post[] = [];
-  let error: string | null = null;
-  try {
-    posts = await listAllPosts();
-  } catch (e) {
-    error = e instanceof AdminApiError ? e.message : "Could not load posts.";
+  useEffect(() => {
+    let live = true;
+    void fetchAdminPosts().then((result) => {
+      if (live) setLoaded(result);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  if (!loaded) {
+    return (
+      <AdminShell>
+        <p className="text-sm text-ink-500 dark:text-ink-400">Loading posts…</p>
+      </AdminShell>
+    );
   }
 
+  const { posts, error } = loaded;
   const drafts = posts.filter((p) => p.status !== "published");
   const published = posts.filter((p) => p.status === "published");
 

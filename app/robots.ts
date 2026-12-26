@@ -28,6 +28,9 @@ const TRAINING_CRAWLERS = [
   "Applebot-Extended",
 ];
 
+// Generated at build time: the static export has no request-time rendering.
+export const dynamic = "force-static";
+
 export default function robots(): MetadataRoute.Robots {
   return {
     rules: [

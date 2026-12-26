@@ -1,8 +1,7 @@
-import { NextResponse, type NextRequest } from "next/server";
-import { requireAdmin } from "@/lib/require-admin";
-import { getPostAnalytics } from "@/lib/analytics";
-
-export const dynamic = "force-dynamic";
+import { json } from "../../../../lib/http";
+import { requireAdmin } from "../../../../lib/require-admin";
+import { getPostAnalytics } from "../../../../lib/analytics";
+import type { PagesContext } from "../../../../lib/pages-env";
 
 /**
  * GET /api/admin/analytics/post?postId=:id&days=:n
@@ -25,31 +24,31 @@ export const dynamic = "force-dynamic";
  *
  * Dates with zero views are omitted. The dashboard fills gaps when drawing a continuous chart.
  */
-export async function GET(request: NextRequest): Promise<NextResponse> {
-  const denied = await requireAdmin();
+export async function onRequestGet({ request, env }: PagesContext): Promise<Response> {
+  const denied = await requireAdmin(request, env);
   if (denied) return denied;
 
-  const { searchParams } = request.nextUrl;
+  const searchParams = new URL(request.url).searchParams;
   const postId = searchParams.get("postId")?.trim() ?? "";
   if (!postId) {
-    return NextResponse.json({ error: "postId is required" }, { status: 400 });
+    return json({ error: "postId is required" }, { status: 400 });
   }
 
   const daysRaw = searchParams.get("days");
   const days = daysRaw ? parseInt(daysRaw, 10) : 30;
   if (!Number.isFinite(days) || days < 1 || days > 365) {
-    return NextResponse.json({ error: "days must be between 1 and 365" }, { status: 400 });
+    return json({ error: "days must be between 1 and 365" }, { status: 400 });
   }
 
   try {
-    const stats = await getPostAnalytics(postId, days);
-    return NextResponse.json(stats);
+    const stats = await getPostAnalytics(env, postId, days);
+    return json(stats);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     if (msg.includes("MUDBASE_PAGEVIEWS_COLLECTION_ID")) {
-      return NextResponse.json({ error: "Analytics collection not configured" }, { status: 503 });
+      return json({ error: "Analytics collection not configured" }, { status: 503 });
     }
     console.error("[analytics] getPostAnalytics failed:", msg);
-    return NextResponse.json({ error: "Failed to load analytics" }, { status: 500 });
+    return json({ error: "Failed to load analytics" }, { status: 500 });
   }
 }

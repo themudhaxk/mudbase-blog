@@ -23,13 +23,16 @@ the main workspace repo for post source markdown.
 ### Admin architecture
 
 - **Auth** - one shared password, exchanged for a signed, 12-hour, httpOnly session cookie
-  (`lib/admin-auth.ts`). Built on Web Crypto rather than `node:crypto` because `middleware.ts`
-  runs on the Edge Runtime, where the Node module is unavailable.
-- **Authorization** - `middleware.ts` redirects unauthenticated `/admin` navigation, but it is
-  not the boundary: every `/api/admin/*` handler re-checks the session itself
-  (`lib/require-admin.ts`), so a matcher change can't expose a write endpoint.
-- **The API key never reaches the browser.** All writes go through Next route handlers that
-  call `lib/mudbase-admin.ts`; the key lives only there.
+  (`lib/admin-auth.ts`). Built on Web Crypto rather than `node:crypto` because the admin runs on
+  Cloudflare Pages Functions (Workers runtime), where the Node module is unavailable.
+- **Authorization** - `functions/_middleware.ts` redirects unauthenticated `/admin` navigation,
+  but it is not the boundary: every `functions/api/admin/*` handler re-checks the session itself
+  (`lib/require-admin.ts`), so a routing change can't expose a write endpoint.
+- **The API key never reaches the browser.** All writes go through Pages Functions that call
+  `lib/mudbase-admin.ts`; the key lives only there and is read from the function environment.
+- **Static admin pages.** The admin screens are client components that load their data from
+  `/api/admin/*` (`lib/admin-client.ts`). The edit page is one placeholder page that
+  `public/_redirects` serves for every post id.
 - **Markdown** - `lib/markdown.ts` is the single pipeline used by *both* the published page and
   the editor preview, so the preview cannot drift from what readers get. Raw HTML is enabled so
   the colour and video controls have something to emit, which makes sanitising mandatory:
@@ -46,8 +49,9 @@ flyctl ssh console -a mudbase-server \
   -C "node scripts/createBlogAdminCreds.js --password='<password>'"
 ```
 
-It prints the three environment variables to set on the Vercel project. Every secret is shown
-once. Pass `--rotate` to retire the previous key. See `.env.example` for what each one does.
+It prints the three environment variables to set on the Cloudflare Pages project (as secrets).
+Every secret is shown once. Pass `--rotate` to retire the previous key. See `.env.example` for
+what each one does.
 
 ## Data flow
 
@@ -58,8 +62,8 @@ GET https://api.mudbase.dev/api/data/projects/{MUDBASE_PROJECT_ID}/collections/{
 ```
 
 No API key is sent - the request is genuinely anonymous, matching the collection's own
-permission grant. Pages revalidate on a 300-second ISR window, so a newly published post shows
-up without a redeploy.
+permission grant. The public pages are a static export: the posts are read at build time, so a
+post published in the admin appears on the public site at the next build of the blog.
 
 ## Local development
 
@@ -83,5 +87,11 @@ npx eslint .
 
 ## Deploy
 
-Deployed on Vercel, mapped to `blog.mudbase.dev` as a subdomain of the existing
-`mudbase.dev` Vercel-managed domain.
+Deployed to Cloudflare Pages as a static export plus Pages Functions (`functions/`). Build with
+`npm run build`; the output is `out/`. Wrangler uploads `out/` together with `functions/` from the
+repository root, so run the deploy from the root, not from inside `out/`.
+
+Pages Functions read these secrets from the Pages project (names only): `BLOG_ADMIN_PASSWORD`,
+`BLOG_ADMIN_SECRET`, `MUDBASE_API_KEY`, `MUDBASE_INTERNAL_API_KEY`, `MUDBASE_API_BASE` (optional),
+`MUDBASE_PROJECT_ID`, `MUDBASE_COLLECTION_ID`, `MUDBASE_PAGEVIEWS_COLLECTION_ID`,
+`MUDBASE_BUCKET_ID` (optional).

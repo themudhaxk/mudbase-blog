@@ -1,7 +1,6 @@
-import { NextResponse, type NextRequest } from "next/server";
-import { recordPageview } from "@/lib/analytics";
-
-export const dynamic = "force-dynamic";
+import { json, empty } from "../../lib/http";
+import { recordPageview } from "../../lib/analytics";
+import type { PagesContext } from "../../lib/pages-env";
 
 /**
  * POST /api/track
@@ -17,9 +16,9 @@ export const dynamic = "force-dynamic";
  * common automated traffic, not adversarial spoofing.
  *
  * Rate limiting: 10 requests per minute per IP using an in-memory sliding window.
- * Scope is a single Vercel function instance; counters reset on cold start and are not
- * shared across concurrent instances. Sufficient for a blog analytics endpoint where the
- * threat model is sustained single-IP abuse within a warm window.
+ * Scope is a single function isolate; counters reset on cold start and are not shared across
+ * isolates. Sufficient for a blog analytics endpoint where the threat model is sustained
+ * single-IP abuse within a warm window. The IP is cf-connecting-ip, set by Cloudflare.
  *
  * postId validation: Mudbase document IDs are 24-character hex strings. Requests with
  * any other format are silently rejected (204) to prevent collection pollution.
@@ -47,7 +46,7 @@ const RATE_MAX = 10; // max requests per window per IP
 // Map from IP to the list of hit timestamps within the current window.
 const ipHits = new Map<string, number[]>();
 
-// Prune stale entries every 30 seconds to prevent unbounded Map growth in a warm instance.
+// Prune stale entries every 30 seconds to prevent unbounded Map growth in a warm isolate.
 let lastPrune = Date.now();
 function maybePrune(): void {
   const now = Date.now();
@@ -86,26 +85,25 @@ const POST_ID_RE = /^[0-9a-f]{24}$/i;
 // Handler
 // ---------------------------------------------------------------------------
 
-export async function POST(request: NextRequest): Promise<NextResponse> {
+export async function onRequestPost({ request, env }: PagesContext): Promise<Response> {
   const ua = request.headers.get("user-agent");
   if (isBot(ua)) {
     // Return 204 so the client does not retry, but do not record the view.
-    return new NextResponse(null, { status: 204 });
+    return empty(204);
   }
 
-  // Extract IP from x-forwarded-for (set by Vercel's edge).
-  const ip =
-    (request.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || "unknown";
+  // Cloudflare sets cf-connecting-ip and overwrites anything a client sends.
+  const ip = request.headers.get("cf-connecting-ip")?.trim() || "unknown";
   if (isRateLimited(ip)) {
     // Silent 204: the client should not retry; we just drop the request.
-    return new NextResponse(null, { status: 204 });
+    return empty(204);
   }
 
   let body: unknown;
   try {
     body = await request.json();
   } catch {
-    return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+    return json({ error: "Invalid JSON" }, { status: 400 });
   }
 
   const postId =
@@ -117,17 +115,17 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       : "";
 
   if (!postId) {
-    return NextResponse.json({ error: "postId is required" }, { status: 400 });
+    return json({ error: "postId is required" }, { status: 400 });
   }
 
   // Reject anything that is not a 24-char hex string: prevents collection pollution
   // from arbitrary postId values while adding zero latency (no extra API call needed).
   if (!POST_ID_RE.test(postId)) {
-    return new NextResponse(null, { status: 204 });
+    return empty(204);
   }
 
   try {
-    await recordPageview(postId);
+    await recordPageview(env, postId);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     // Missing required env vars: tell the operator clearly without leaking internals.
@@ -135,13 +133,13 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       msg.includes("MUDBASE_PAGEVIEWS_COLLECTION_ID") ||
       msg.includes("MUDBASE_PROJECT_ID")
     ) {
-      return NextResponse.json({ error: "Analytics not configured" }, { status: 503 });
+      return json({ error: "Analytics not configured" }, { status: 503 });
     }
     // Any other upstream failure: swallow and return 204 rather than surfacing an error to the
     // reader's browser. A failed analytics write is never worth a visible error.
     console.error("[analytics] recordPageview failed:", msg);
-    return new NextResponse(null, { status: 204 });
+    return empty(204);
   }
 
-  return new NextResponse(null, { status: 204 });
+  return empty(204);
 }
