@@ -1,10 +1,8 @@
 import type { Metadata } from "next";
 import { SiteHeader } from "@/components/site-header";
 import { SiteFooter } from "@/components/site-footer";
-import { PostSearch } from "@/components/post-search";
+import { LiveHomeList } from "@/components/live-lists";
 import { getPublishedPosts, toListPost } from "@/lib/mudbase";
-
-export const revalidate = 86400;
 
 export const metadata: Metadata = {
   alternates: {
@@ -39,14 +37,9 @@ export default async function HomePage(): Promise<React.JSX.Element> {
           </p>
         </div>
 
-        {posts.length === 0 ? (
-          <p className="text-ink-500">No posts published yet - check back soon.</p>
-        ) : (
-          /* Posts are still fetched and rendered on the server; PostSearch is a thin client
-             wrapper that filters the same list, so the page keeps its SSR'd content and search
-             costs no extra request. */
-          <PostSearch posts={posts} />
-        )}
+        {/* The build's list is rendered here; LiveHomeList then reads the live list, so a publish,
+            edit or unpublish shows without a rebuild. Search runs on the list in the browser. */}
+        <LiveHomeList initial={posts} />
       </main>
       <SiteFooter />
     </div>

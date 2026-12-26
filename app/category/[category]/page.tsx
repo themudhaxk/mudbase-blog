@@ -2,10 +2,14 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { SiteHeader } from "@/components/site-header";
 import { SiteFooter } from "@/components/site-footer";
-import { PostCard } from "@/components/post-card";
-import { getPostsByCategory, getPublishedPosts } from "@/lib/mudbase";
+import { LiveCategory } from "@/components/live-lists";
+import { getPublishedPosts, toListPost } from "@/lib/mudbase";
 
-export const revalidate = 86400;
+/**
+ * The shell page. Pages Functions serve it under the URL of a category that gained its first
+ * published post after the last build; the browser then reads that category live.
+ */
+const SHELL_SLUG = "placeholder";
 
 interface CategoryPageProps {
   params: Promise<{ category: string }>;
@@ -14,11 +18,15 @@ interface CategoryPageProps {
 export async function generateStaticParams(): Promise<Array<{ category: string }>> {
   const posts = await getPublishedPosts();
   const categories = Array.from(new Set(posts.map((post) => post.category)));
-  return categories.map((category) => ({ category: category.toLowerCase() }));
+  return [
+    ...categories.map((category) => ({ category: category.toLowerCase() })),
+    { category: SHELL_SLUG },
+  ];
 }
 
 export async function generateMetadata({ params }: CategoryPageProps): Promise<Metadata> {
   const { category } = await params;
+  if (category === SHELL_SLUG) return {};
   const label = capitalize(category);
   const key = category.toLowerCase();
 
@@ -48,6 +56,17 @@ function capitalize(value: string): string {
 
 export default async function CategoryPage({ params }: CategoryPageProps): Promise<React.JSX.Element> {
   const { category } = await params;
+
+  if (category === SHELL_SLUG) {
+    return (
+      <div className="flex min-h-screen flex-col">
+        <SiteHeader />
+        <LiveCategory category={SHELL_SLUG} label="" initial={[]} />
+        <SiteFooter />
+      </div>
+    );
+  }
+
   const allPosts = await getPublishedPosts();
   const matchedCategory = allPosts.find(
     (post) => post.category.toLowerCase() === category.toLowerCase()
@@ -55,24 +74,14 @@ export default async function CategoryPage({ params }: CategoryPageProps): Promi
 
   if (!matchedCategory) notFound();
 
-  const posts = await getPostsByCategory(matchedCategory);
+  const posts = allPosts
+    .filter((post) => post.category === matchedCategory)
+    .map(toListPost);
 
   return (
     <div className="flex min-h-screen flex-col">
       <SiteHeader />
-      <main className="mx-auto w-full max-w-3xl flex-1 px-6 py-14">
-        <p className="mb-3 font-mono text-xs uppercase tracking-widest text-mud-600 dark:text-mud-300">
-          Category
-        </p>
-        <h1 className="mb-10 font-display text-3xl font-medium text-ink-950 dark:text-ink-50 md:text-4xl">
-          {matchedCategory}
-        </h1>
-        <div className="grid grid-cols-1 gap-x-8 gap-y-12 sm:grid-cols-2">
-          {posts.map((post) => (
-            <PostCard key={post._id} post={post} />
-          ))}
-        </div>
-      </main>
+      <LiveCategory category={category} label={matchedCategory} initial={posts} />
       <SiteFooter />
     </div>
   );

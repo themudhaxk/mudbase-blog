@@ -1,18 +1,27 @@
-import { cookies } from "next/headers";
-import { NextResponse } from "next/server";
-import { ADMIN_COOKIE, verifySessionToken } from "@/lib/admin-auth";
+import { ADMIN_COOKIE, verifySessionToken } from "./admin-auth";
+import { json } from "./http";
+import type { BlogEnv } from "./pages-env";
+
+/** Reads one cookie value from a request's Cookie header. */
+export function readCookie(request: Request, name: string): string | undefined {
+  for (const part of (request.headers.get("cookie") ?? "").split(";")) {
+    const i = part.indexOf("=");
+    if (i < 0) continue;
+    if (part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
+  }
+  return undefined;
+}
 
 /**
- * Guard for every admin route handler.
+ * Guard for every admin function.
  *
- * middleware.ts already blocks unauthenticated /admin navigation, but middleware alone is not
- * an authorization boundary for the API: a matcher change, or a request that reaches the route
- * another way, would leave these endpoints open. Each handler re-checks.
+ * The /admin pages are gated by functions/_middleware.ts, but that is a redirect for a nicer
+ * experience, not the authorization boundary: each /api/admin function re-checks the session,
+ * so a routing change cannot expose a write endpoint.
  *
  * @returns a 401 response when unauthenticated, or null to proceed.
  */
-export async function requireAdmin(): Promise<NextResponse | null> {
-  const jar = await cookies();
-  if (await verifySessionToken(jar.get(ADMIN_COOKIE)?.value)) return null;
-  return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
+export async function requireAdmin(request: Request, env: BlogEnv): Promise<Response | null> {
+  if (await verifySessionToken(readCookie(request, ADMIN_COOKIE), env.BLOG_ADMIN_SECRET)) return null;
+  return json({ error: "Not authenticated" }, { status: 401 });
 }

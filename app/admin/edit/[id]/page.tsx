@@ -1,25 +1,14 @@
-import { notFound } from "next/navigation";
-import { AdminShell } from "@/components/admin/admin-shell";
-import { PostEditor } from "@/components/admin/post-editor";
-import { listAllPosts } from "@/lib/mudbase-admin";
+import { EditPostView } from "@/components/admin/edit-post-view";
 
-export const dynamic = "force-dynamic";
-
-interface EditPageProps {
-  params: Promise<{ id: string }>;
+/*
+ * The edit page is static: one placeholder page is exported and public/_redirects serves it for
+ * every /admin/edit/<id> URL (status 200, the URL stays as typed). EditPostView reads the real id
+ * from the browser location and loads that post through the admin API.
+ */
+export function generateStaticParams(): Array<{ id: string }> {
+  return [{ id: "placeholder" }];
 }
 
-export default async function EditPostPage({ params }: EditPageProps): Promise<React.JSX.Element> {
-  const { id } = await params;
-  const posts = await listAllPosts();
-  const post = posts.find((p) => p._id === id);
-  if (!post) notFound();
-
-  const categories = [...new Set(posts.map((p) => p.category).filter(Boolean))].sort();
-
-  return (
-    <AdminShell>
-      <PostEditor post={post} categories={categories} />
-    </AdminShell>
-  );
+export default function EditPostPage(): React.JSX.Element {
+  return <EditPostView />;
 }

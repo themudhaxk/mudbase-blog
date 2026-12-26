@@ -1,17 +1,18 @@
 import type { Post } from "@/lib/mudbase";
+import type { BlogEnv } from "@/lib/pages-env";
 
 /**
  * Server-only write access to the posts collection.
  *
- * The API key lives here and nowhere else. Every mutation goes through a Next route handler
- * that calls into this module, so the key is never serialised to the browser - a blog admin
- * that shipped a write-capable Mudbase key to the client would hand every visitor the ability
- * to edit posts.
+ * The API key lives here and nowhere else. Every mutation goes through a Pages Function that
+ * calls into this module, so the key is never serialised to the browser - a blog admin that
+ * shipped a write-capable Mudbase key to the client would hand every visitor the ability to
+ * edit posts.
  */
 
-const API_BASE = process.env.MUDBASE_API_BASE ?? "https://api.mudbase.dev";
-const PROJECT_ID = process.env.MUDBASE_PROJECT_ID ?? "6a8b001ccd3ed654823a5732";
-const COLLECTION_ID = process.env.MUDBASE_COLLECTION_ID ?? "6a8b005ccd3ed654823a5743";
+const DEFAULT_API_BASE = "https://api.mudbase.dev";
+const DEFAULT_PROJECT_ID = "6a8b001ccd3ed654823a5732";
+const DEFAULT_COLLECTION_ID = "6a8b005ccd3ed654823a5743";
 
 export class AdminApiError extends Error {
   readonly status: number;
@@ -24,8 +25,12 @@ export class AdminApiError extends Error {
   }
 }
 
-function apiKey(): string {
-  const key = process.env.MUDBASE_API_KEY;
+function apiBase(env: BlogEnv): string {
+  return env.MUDBASE_API_BASE ?? DEFAULT_API_BASE;
+}
+
+function apiKey(env: BlogEnv): string {
+  const key = env.MUDBASE_API_KEY;
   if (!key) {
     throw new AdminApiError(
       "MUDBASE_API_KEY is not configured - the blog admin cannot write posts.",
@@ -35,8 +40,10 @@ function apiKey(): string {
   return key;
 }
 
-function dataUrl(id?: string): string {
-  const base = `${API_BASE}/api/data/projects/${PROJECT_ID}/collections/${COLLECTION_ID}/data`;
+function dataUrl(env: BlogEnv, id?: string): string {
+  const project = env.MUDBASE_PROJECT_ID ?? DEFAULT_PROJECT_ID;
+  const collection = env.MUDBASE_COLLECTION_ID ?? DEFAULT_COLLECTION_ID;
+  const base = `${apiBase(env)}/api/data/projects/${project}/collections/${collection}/data`;
   return id ? `${base}/${encodeURIComponent(id)}` : base;
 }
 
@@ -48,12 +55,12 @@ function messageFrom(body: unknown, status: number): string {
     : `Request failed (${status})`;
 }
 
-async function call<T>(url: string, init: RequestInit): Promise<T> {
+async function call<T>(env: BlogEnv, url: string, init: RequestInit): Promise<T> {
   const res = await fetch(url, {
     ...init,
     headers: {
       "Content-Type": "application/json",
-      "X-API-Key": apiKey(),
+      "X-API-Key": apiKey(env),
       ...(init.headers ?? {}),
     },
     cache: "no-store",
@@ -82,8 +89,8 @@ interface ListResponse {
 }
 
 /** Every post including drafts - the public reader only ever sees `status: "published"`. */
-export async function listAllPosts(): Promise<Post[]> {
-  const json = await call<ListResponse>(`${dataUrl()}?limit=200`, { method: "GET" });
+export async function listAllPosts(env: BlogEnv): Promise<Post[]> {
+  const json = await call<ListResponse>(env, `${dataUrl(env)}?limit=200`, { method: "GET" });
   const posts = json.data ?? json.items ?? json.documents ?? [];
   // Newest first, by publish date where present so scheduled/backdated posts sort sensibly,
   // falling back to creation time for drafts that have never had a date set.
@@ -96,8 +103,8 @@ function postSortKey(post: Post): string {
   return String(post.publishedAt || post.createdAt || "");
 }
 
-export async function getPostById(id: string): Promise<Post | null> {
-  const posts = await listAllPosts();
+export async function getPostById(env: BlogEnv, id: string): Promise<Post | null> {
+  const posts = await listAllPosts(env);
   return posts.find((p) => p._id === id) ?? null;
 }
 
@@ -113,16 +120,16 @@ export interface PostInput {
   publishedAt: string;
 }
 
-export async function createPost(input: PostInput): Promise<Post> {
-  return call<Post>(dataUrl(), { method: "POST", body: JSON.stringify(input) });
+export async function createPost(env: BlogEnv, input: PostInput): Promise<Post> {
+  return call<Post>(env, dataUrl(env), { method: "POST", body: JSON.stringify(input) });
 }
 
-export async function updatePost(id: string, input: Partial<PostInput>): Promise<Post> {
-  return call<Post>(dataUrl(id), { method: "PATCH", body: JSON.stringify(input) });
+export async function updatePost(env: BlogEnv, id: string, input: Partial<PostInput>): Promise<Post> {
+  return call<Post>(env, dataUrl(env, id), { method: "PATCH", body: JSON.stringify(input) });
 }
 
-export async function deletePost(id: string): Promise<void> {
-  await call<unknown>(dataUrl(id), { method: "DELETE" });
+export async function deletePost(env: BlogEnv, id: string): Promise<void> {
+  await call<unknown>(env, dataUrl(env, id), { method: "DELETE" });
 }
 
 /* ------------------------------------------------------------------ */
@@ -136,18 +143,20 @@ interface BucketSummary {
 }
 
 /**
- * Resolved once per server process. Bucket membership does not change between deploys, and
- * re-listing buckets on every image upload would add a round trip to each one.
+ * Resolved once per isolate. Bucket membership does not change between deploys, and re-listing
+ * buckets on every image upload would add a round trip to each one.
  */
 let cachedBucketId: string | null = null;
 
-async function resolveBucketId(): Promise<string> {
-  const configured = process.env.MUDBASE_BUCKET_ID;
+async function resolveBucketId(env: BlogEnv): Promise<string> {
+  const configured = env.MUDBASE_BUCKET_ID;
   if (configured) return configured;
   if (cachedBucketId) return cachedBucketId;
 
+  const project = env.MUDBASE_PROJECT_ID ?? DEFAULT_PROJECT_ID;
   const json = await call<{ buckets?: BucketSummary[] }>(
-    `${API_BASE}/api/bucket/projects/${PROJECT_ID}/buckets?limit=100`,
+    env,
+    `${apiBase(env)}/api/bucket/projects/${project}/buckets?limit=100`,
     { method: "GET" },
   );
   const buckets = json.buckets ?? [];
@@ -165,18 +174,19 @@ async function resolveBucketId(): Promise<string> {
 }
 
 /** Upload an image and return the public URL to insert into a post. */
-export async function uploadImage(file: File): Promise<string> {
-  const bucketId = await resolveBucketId();
+export async function uploadImage(env: BlogEnv, file: File): Promise<string> {
+  const bucketId = await resolveBucketId(env);
+  const project = env.MUDBASE_PROJECT_ID ?? DEFAULT_PROJECT_ID;
 
   const form = new FormData();
   form.append("files", file); // the route reads req.files (multer .array), not a single field
   form.append("isPublic", "true");
 
   const res = await fetch(
-    `${API_BASE}/api/bucket/projects/${PROJECT_ID}/buckets/${bucketId}/files`,
+    `${apiBase(env)}/api/bucket/projects/${project}/buckets/${bucketId}/files`,
     {
       method: "POST",
-      headers: { "X-API-Key": apiKey() }, // no Content-Type: fetch must set the multipart boundary
+      headers: { "X-API-Key": apiKey(env) }, // no Content-Type: fetch must set the multipart boundary
       body: form,
       cache: "no-store",
     },
@@ -193,6 +203,6 @@ export async function uploadImage(file: File): Promise<string> {
 
   const uploaded = body.files?.[0];
   if (uploaded?.url) return uploaded.url;
-  if (uploaded?.id) return `${API_BASE}/api/files/public/${uploaded.id}`;
+  if (uploaded?.id) return `${apiBase(env)}/api/files/public/${uploaded.id}`;
   throw new AdminApiError("Upload succeeded but returned no file reference", 502);
 }

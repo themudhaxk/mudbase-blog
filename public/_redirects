@@ -1,0 +1,5 @@
+/posts/self-hosted-mongodb-on-flyio /posts/self-hosted-mongodb-cluster 308
+# Admin edit page: one static placeholder page serves every post id (EditPostView reads the id).
+# The second rule covers the RSC payload files the client router fetches for the same route.
+/admin/edit/:id /admin/edit/placeholder 200
+/admin/edit/:id/* /admin/edit/placeholder/:splat 200

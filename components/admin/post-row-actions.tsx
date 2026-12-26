@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 
 interface PostRowActionsProps {
   id: string;
@@ -17,7 +16,6 @@ interface PostRowActionsProps {
  * stays a Server Component that pre-fetches the post list.
  */
 export function PostRowActions({ id, title }: PostRowActionsProps): React.JSX.Element {
-  const router = useRouter();
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -36,7 +34,9 @@ export function PostRowActions({ id, title }: PostRowActionsProps): React.JSX.El
         setError(body.error ?? "Could not delete the post.");
         return;
       }
-      router.refresh();
+      // The list is a static page that loads its posts once, so refresh() would not re-fetch
+      // them. A reload does, and the deleted row disappears.
+      window.location.reload();
     } catch {
       setError("Could not reach the server.");
     } finally {

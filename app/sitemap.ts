@@ -1,6 +1,9 @@
 import type { MetadataRoute } from "next";
 import { getPublishedPosts } from "@/lib/mudbase";
 
+// Generated at build time: the static export has no request-time rendering.
+export const dynamic = "force-static";
+
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const posts = await getPublishedPosts();
   const base = "https://blog.mudbase.dev";
