@@ -19,5 +19,6 @@ export interface PagesContext<P extends Record<string, string | string[]> = Reco
   request: Request;
   env: BlogEnv;
   params: P;
-  next: () => Promise<Response>;
+  /** Hands the request to the static asset layer. A Request argument serves that path instead. */
+  next: (input?: Request | string, init?: RequestInit) => Promise<Response>;
 }

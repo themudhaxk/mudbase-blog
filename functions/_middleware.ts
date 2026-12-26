@@ -9,9 +9,16 @@ import type { PagesContext } from "../lib/pages-env";
  * login page without a valid session cookie. This is a redirect for a nicer experience, not the
  * authorization boundary - each /api/admin function re-checks the session itself.
  */
+/**
+ * Deploy configuration files that Pages reads from the upload root. They are not site content, so
+ * they are never answered, even though they sit in the output folder.
+ */
+const NOT_PUBLIC = new Set(["/_headers", "/_redirects"]);
+
 export async function onRequest(context: PagesContext): Promise<Response> {
   const url = new URL(context.request.url);
   const { pathname, search } = url;
+  if (NOT_PUBLIC.has(pathname)) return new Response("Not found", { status: 404 });
   const isAdminPage = pathname === "/admin" || pathname.startsWith("/admin/");
   if (!isAdminPage || pathname === "/admin/login") return context.next();
 

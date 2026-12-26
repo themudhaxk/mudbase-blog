@@ -62,8 +62,21 @@ GET https://api.mudbase.dev/api/data/projects/{MUDBASE_PROJECT_ID}/collections/{
 ```
 
 No API key is sent - the request is genuinely anonymous, matching the collection's own
-permission grant. The public pages are a static export: the posts are read at build time, so a
-post published in the admin appears on the public site at the next build of the blog.
+permission grant. The build reads the posts once to write the static pages, and the Pages
+Functions read them again at request time (`lib/live-posts.ts`). So a post that is published,
+edited or unpublished in the admin shows on the site within about a minute, with no rebuild:
+
+- `/posts/<slug>`, `/category/<name>` and `/sitemap.xml` are decided by the live read. A post that
+  is not published answers 404. A post the build never saw is served from the shell page, which
+  loads its content in the browser.
+- The home and category lists and the post body are refreshed in the browser from `/api/posts`
+  and `/api/posts/<slug>`.
+- If the CMS cannot be read, the build's pages are served unchanged.
+- The edge keeps a live answer for 60 seconds (`s-maxage=60`, with a 30 second stale window).
+
+Limits: crawlers that do not run JavaScript see the build's copy of an edited post, and the shell
+(no body) for a post published after the last build. The header navigation lists the categories
+from the last build.
 
 ## Local development
 
@@ -81,8 +94,16 @@ Checks:
 
 ```bash
 npm run verify:markdown   # markdown sanitising + embed allowlist
+npm test                  # live-read, sitemap and Pages Function decisions (no network)
 npx tsc --noEmit
 npx eslint .
+```
+
+End-to-end freshness check against `wrangler pages dev out` with a mock CMS (publish, edit and
+unpublish, in a headless browser). The dev server must use the mock as `MUDBASE_API_BASE`:
+
+```bash
+SMOKE_BASE=http://127.0.0.1:8790 SMOKE_PASSWORD=... SMOKE_MOCK_PORT=8797 node tests/smoke/freshness-smoke.mjs
 ```
 
 ## Deploy
